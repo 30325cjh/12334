@@ -290,7 +290,14 @@ class App:
             try:
                 raw = run_adb(["exec-out", "screencap", "-p"], timeout=15)
                 img = Image.open(io.BytesIO(raw)).convert("RGB")
-                self.root.after(0, lambda: self._set_live_image(img))
+                data = pytesseract.image_to_data(img, output_type=Output.DICT)
+                items = []
+                for i, word in enumerate(data["text"]):
+                    word = word.strip()
+                    if word and int(data["conf"][i]) >= 25:
+                        items.append({"text": word, "x": int(data["left"][i]), "y": int(data["top"][i]),
+                                      "w": int(data["width"][i]), "h": int(data["height"][i])})
+                self.root.after(0, lambda: self._set_live_image(img, items))
             except Exception as e:
                 self.set_status("실시간 화면 갱신 중단: " + str(e))
                 self._live_preview_running = False
@@ -298,8 +305,10 @@ class App:
             self.root.after(1000, self._live_preview_tick)
         threading.Thread(target=work, daemon=True).start()
 
-    def _set_live_image(self, img):
+    def _set_live_image(self, img, items):
         self.image = img
+        self.ocr_items = items
+        self.populate_items()
         self.draw_image()
 
     def save_note(self):
