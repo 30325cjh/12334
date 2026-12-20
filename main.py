@@ -44,8 +44,8 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_TITLE)
-        self.root.geometry("1100x760")
-        self.root.minsize(820, 580)
+        self.root.geometry("1440x900")
+        self.root.minsize(1000, 650)
         self.apk_path = ""
         self.image = None
         self.photo = None
@@ -83,10 +83,10 @@ class App:
         body.pack(fill="both", expand=True, padx=10, pady=5)
         left = ttk.Frame(body)
         right = ttk.Frame(body, padding=(10, 0, 0, 0))
-        body.add(left, weight=3)
-        body.add(right, weight=2)
+        body.add(left, weight=6)
+        body.add(right, weight=1)
 
-        ttk.Label(left, text="기기 화면 미리보기 — 숫자를 Shift+클릭하면 테스트 메모에 추가").pack(anchor="w")
+        ttk.Label(left, text="APK 화면 미러링 — 숫자 위에서 Shift+클릭하면 옆에 테스트 팝업이 열립니다").pack(anchor="w")
         self.canvas = tk.Canvas(left, bg="#202124", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True, pady=(5, 0))
         self.canvas.bind("<Button-1>", self.on_canvas_click)
@@ -96,14 +96,11 @@ class App:
         self.text_list = tk.Listbox(right, height=12, activestyle="dotbox")
         self.text_list.pack(fill="both", expand=True, pady=5)
         self.text_list.bind("<<ListboxSelect>>", self.on_list_select)
-        ttk.Label(right, text="선택한 숫자 테스트 메모 (게임 내부 값은 변경하지 않음)").pack(anchor="w", pady=(8, 3))
-        self.original_label = ttk.Label(right, text="화면 숫자: —")
-        self.original_label.pack(anchor="w")
-        self.proposed = tk.StringVar()
-        ttk.Entry(right, textvariable=self.proposed).pack(fill="x", pady=4)
-        ttk.Button(right, text="테스트 값 메모 저장", command=self.save_note).pack(anchor="e")
-        self.note_list = tk.Listbox(right, height=7)
+        ttk.Label(right, text="숫자를 Shift+클릭하면 해당 위치에 팝업이 열립니다.").pack(anchor="w", pady=(8, 3))
+        self.note_list = tk.Listbox(right, height=10)
         self.note_list.pack(fill="both", expand=True, pady=6)
+        self.popup = None
+        self.proposed = tk.StringVar()
 
         status = ttk.Label(self.root, textvariable=self.status, relief="sunken", anchor="w", padding=5)
         status.pack(fill="x", side="bottom")
@@ -171,6 +168,7 @@ class App:
                 package = match.group(1)
                 run_adb(["shell", "monkey", "-p", package, "1"], timeout=25)
                 self.set_status("앱 실행 요청 완료: " + package)
+                self.root.after(1800, self.start_live_preview)
             except Exception as e:
                 self.set_status("앱 실행 실패: " + str(e))
         threading.Thread(target=work, daemon=True).start()
@@ -237,6 +235,7 @@ class App:
         if hits:
             item = min(hits, key=lambda a: a["w"] * a["h"])
             self.select_item(item)
+            self.open_value_popup(item, event.x_root, event.y_root)
 
     def on_list_select(self, _event):
         selection = self.text_list.curselection()
@@ -245,8 +244,63 @@ class App:
 
     def select_item(self, item):
         self.selected = item
-        self.original_label.config(text="화면 숫자/문구: " + item["text"])
         self.proposed.set(item["text"] if re.fullmatch(r"[-+]?\d[\d,.]*", item["text"]) else "")
+
+    def open_value_popup(self, item, screen_x, screen_y):
+        if self.popup is not None and self.popup.winfo_exists():
+            self.popup.destroy()
+        win = tk.Toplevel(self.root)
+        self.popup = win
+        win.title("선택한 숫자 테스트")
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        frame = ttk.Frame(win, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="화면에서 인식한 값").pack(anchor="w")
+        ttk.Label(frame, text=item["text"], font=("맑은 고딕", 16, "bold")).pack(anchor="w", pady=(2, 10))
+        ttk.Label(frame, text="테스트 메모 값 (게임에는 적용되지 않음)").pack(anchor="w")
+        value = tk.StringVar(value=item["text"] if re.fullmatch(r"[-+]?\d[\d,.]*", item["text"]) else "")
+        ttk.Entry(frame, textvariable=value, width=24).pack(fill="x", pady=6)
+        def save_popup_note():
+            proposed = value.get().strip()
+            if not proposed:
+                messagebox.showwarning(APP_TITLE, "메모할 값을 입력하세요.", parent=win)
+                return
+            self.notes.append((item["text"], proposed))
+            self.note_list.insert("end", f'{item["text"]} → {proposed} (로컬 메모)')
+            self.set_status("테스트 값 메모 저장 완료 — 게임에는 적용되지 않았습니다.")
+            win.destroy()
+            self.popup = None
+        ttk.Button(frame, text="테스트 메모 저장", command=save_popup_note).pack(anchor="e", pady=(4, 0))
+        win.update_idletasks()
+        x = min(screen_x + 18, self.root.winfo_screenwidth() - win.winfo_width() - 12)
+        y = min(screen_y + 12, self.root.winfo_screenheight() - win.winfo_height() - 50)
+        win.geometry(f"+{max(8, x)}+{max(8, y)}")
+
+    def start_live_preview(self):
+        if getattr(self, "_live_preview_running", False):
+            return
+        self._live_preview_running = True
+        self._live_preview_tick()
+
+    def _live_preview_tick(self):
+        if not self._live_preview_running:
+            return
+        def work():
+            try:
+                raw = run_adb(["exec-out", "screencap", "-p"], timeout=15)
+                img = Image.open(io.BytesIO(raw)).convert("RGB")
+                self.root.after(0, lambda: self._set_live_image(img))
+            except Exception as e:
+                self.set_status("실시간 화면 갱신 중단: " + str(e))
+                self._live_preview_running = False
+                return
+            self.root.after(1000, self._live_preview_tick)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _set_live_image(self, img):
+        self.image = img
+        self.draw_image()
 
     def save_note(self):
         if not self.selected:
