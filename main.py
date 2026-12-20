@@ -192,7 +192,14 @@ class App:
                 self.ocr_items = items
                 self.root.after(0, self.populate_items)
                 self.root.after(0, self.draw_image)
-                self.set_status(f"OCR 완료: {len(items)}개 단어 인식")
+                key = self.api_key.get().strip()
+                if key and items:
+                    full_text = " ".join(item["text"] for item in items)
+                    translated = gemini_translate(full_text, key)
+                    self.root.after(0, lambda: messagebox.showinfo("화면 한국어 번역", translated))
+                    self.set_status(f"OCR 및 Gemini 번역 완료: {len(items)}개 단어 인식")
+                else:
+                    self.set_status(f"OCR 완료: {len(items)}개 단어 인식 (Gemini 키를 입력하면 캡처 후 번역)")
             except Exception as e:
                 self.set_status("캡처/OCR 실패: " + str(e))
         threading.Thread(target=work, daemon=True).start()
