@@ -6,6 +6,7 @@ import subprocess
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from tkinterdnd2 import DND_FILES, TkinterDnD
 
 import pytesseract
 from PIL import Image, ImageTk
@@ -59,9 +60,11 @@ class App:
     def _build(self):
         top = ttk.Frame(self.root, padding=10)
         top.pack(fill="x")
-        ttk.Label(top, text="APK 파일").pack(side="left")
+        ttk.Label(top, text="APK 파일 (드래그 앤 드롭 가능)").pack(side="left")
         self.apk_entry = ttk.Entry(top)
         self.apk_entry.pack(side="left", fill="x", expand=True, padx=8)
+        self.apk_entry.drop_target_register(DND_FILES)
+        self.apk_entry.dnd_bind("<<Drop>>", self.on_drop)
         ttk.Button(top, text="APK 선택", command=self.pick_apk).pack(side="left")
         ttk.Button(top, text="설치", command=self.install_apk).pack(side="left", padx=(6, 0))
         ttk.Button(top, text="앱 실행", command=self.launch_app).pack(side="left", padx=6)
@@ -108,6 +111,18 @@ class App:
     def set_status(self, msg):
         self.root.after(0, self.status.set, msg)
 
+    def on_drop(self, event):
+        paths = self.root.tk.splitlist(event.data)
+        if paths:
+            path = paths[0]
+            if path.lower().endswith(".apk") and os.path.isfile(path):
+                self.apk_path = path
+                self.apk_entry.delete(0, "end")
+                self.apk_entry.insert(0, path)
+                self.set_status("APK 파일 선택됨: " + os.path.basename(path))
+            else:
+                self.set_status("APK 파일만 드롭할 수 있습니다.")
+
     def pick_apk(self):
         path = filedialog.askopenfilename(filetypes=[("Android APK", "*.apk")])
         if path:
@@ -141,12 +156,23 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def launch_app(self):
+        path = self.apk_entry.get().strip() or self.apk_path
+        if not path or not os.path.isfile(path):
+            messagebox.showwarning(APP_TITLE, "APK를 먼저 선택하세요.")
+            return
         def work():
             try:
-                out = run_adb(["shell", "monkey", "-p", "com.android.settings", "1"], timeout=20)
-                self.set_status("기기 명령 전송 완료. 설치한 앱은 기기에서 직접 실행하세요.")
+                p = subprocess.run(["aapt", "dump", "badging", path], capture_output=True, timeout=30)
+                output = p.stdout.decode("utf-8", "replace")
+                match = re.search(r"package: name='([^']+)'", output)
+                if not match:
+                    self.set_status("패키지명을 읽지 못했습니다. aapt(Android Build Tools)가 PATH에 있는지 확인하세요.")
+                    return
+                package = match.group(1)
+                run_adb(["shell", "monkey", "-p", package, "1"], timeout=25)
+                self.set_status("앱 실행 요청 완료: " + package)
             except Exception as e:
-                self.set_status(str(e))
+                self.set_status("앱 실행 실패: " + str(e))
         threading.Thread(target=work, daemon=True).start()
 
     def capture(self):
@@ -251,7 +277,7 @@ def main():
     tess = os.environ.get("TESSERACT_CMD")
     if tess:
         pytesseract.pytesseract.tesseract_cmd = tess
-    root = tk.Tk()
+    root = TkinterDnD.Tk()
     App(root)
     root.mainloop()
 
