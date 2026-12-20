@@ -1,11 +1,11 @@
 # VR View
-Android app prototype for viewing the left half of an SBS (side-by-side) VR display as a flat full-screen view.
+
+Android prototype for turning a side-by-side (SBS) VR display into a single flat view by cropping the left-eye half. Includes an app picker, MediaProjection consent, a floating viewer, and mouse-drag panning.
 
 ## Build
-GitHub Actions builds `app-debug.apk` on push or manual dispatch.
+GitHub Actions workflow: `.github/workflows/android-vrview.yml`. Download `VRView-debug` from the workflow run artifacts.
 
-## Important limitations
-- Android screen capture requires the user to approve MediaProjection each session and allow display-over-other-apps.
-- This is a basic SBS left-eye viewer, not a true VR-to-2D reprojection engine. It crops the left half of the captured display.
-- Capture/overlay behavior varies by Android version and emulator. Some systems exclude overlays or restrict capture while another app is foregrounded.
-- Right-button drag is supported where the emulator forwards secondary mouse-button state to Android. Otherwise mouse drag may be interpreted as touch.
+## Limitations
+- User consent for screen capture and display-over-apps is required.
+- This crops the left half; it does not reconstruct a true 3D scene or convert arbitrary 360-degree content.
+- Android/emulator capture policies vary. Overlay exclusion and mouse secondary-button forwarding depend on the host environment.
