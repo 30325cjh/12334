@@ -4,6 +4,8 @@ import os
 import re
 import subprocess
 import threading
+import struct
+import zipfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -11,6 +13,81 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import pytesseract
 from PIL import Image, ImageTk
 from pytesseract import Output
+
+
+
+def _read_length8(data, pos):
+    first = data[pos]
+    if first & 0x80:
+        return ((first & 0x7F) << 8) | data[pos + 1], pos + 2
+    return first, pos + 1
+
+
+def _read_length16(data, pos):
+    first = struct.unpack_from("<H", data, pos)[0]
+    if first & 0x8000:
+        second = struct.unpack_from("<H", data, pos + 2)[0]
+        return ((first & 0x7FFF) << 16) | second, pos + 4
+    return first, pos + 2
+
+
+def apk_package_name(apk_path):
+    """Read the package attribute from Android's binary XML manifest without aapt."""
+    with zipfile.ZipFile(apk_path, "r") as archive:
+        data = archive.read("AndroidManifest.xml")
+
+    if len(data) < 8 or struct.unpack_from("<H", data, 0)[0] != 0x0003:
+        raise RuntimeError("APK의 AndroidManifest.xml 형식이 올바르지 않습니다.")
+
+    strings = []
+    offset = 8
+    while offset + 8 <= len(data):
+        chunk_type, header_size, chunk_size = struct.unpack_from("<HHI", data, offset)
+        if chunk_size < 8 or offset + chunk_size > len(data):
+            break
+
+        if chunk_type == 0x0001:  # RES_STRING_POOL_TYPE
+            string_count, style_count, flags, strings_start, _styles_start = struct.unpack_from(
+                "<IIIII", data, offset + 8
+            )
+            offsets_pos = offset + header_size
+            is_utf8 = bool(flags & 0x100)
+            for i in range(string_count):
+                rel = struct.unpack_from("<I", data, offsets_pos + 4 * i)[0]
+                pos = offset + strings_start + rel
+                if is_utf8:
+                    _chars, pos = _read_length8(data, pos)
+                    byte_count, pos = _read_length8(data, pos)
+                    value = data[pos:pos + byte_count].decode("utf-8", "replace")
+                else:
+                    char_count, pos = _read_length16(data, pos)
+                    value = data[pos:pos + char_count * 2].decode("utf-16le", "replace")
+                strings.append(value)
+
+        elif chunk_type == 0x0102 and strings:  # RES_XML_START_ELEMENT_TYPE
+            ext = offset + 16
+            if ext + 20 <= offset + chunk_size:
+                name_idx = struct.unpack_from("<I", data, ext + 4)[0]
+                attr_start, attr_size, attr_count = struct.unpack_from("<HHH", data, ext + 8)
+                tag = strings[name_idx] if name_idx < len(strings) else ""
+                if tag == "manifest":
+                    attrs = ext + attr_start
+                    for i in range(attr_count):
+                        pos = attrs + i * attr_size
+                        if pos + 20 > offset + chunk_size:
+                            break
+                        attr_name = struct.unpack_from("<I", data, pos + 4)[0]
+                        raw_value = struct.unpack_from("<I", data, pos + 8)[0]
+                        value_type = data[pos + 15]
+                        typed_value = struct.unpack_from("<I", data, pos + 16)[0]
+                        if attr_name < len(strings) and strings[attr_name] == "package":
+                            if raw_value != 0xFFFFFFFF and raw_value < len(strings):
+                                return strings[raw_value]
+                            if value_type == 0x03 and typed_value < len(strings):
+                                return strings[typed_value]
+        offset += chunk_size
+
+    raise RuntimeError("APK 매니페스트에서 패키지 이름을 찾지 못했습니다.")
 
 APP_TITLE = "APK Screen Translator"
 GEMINI_MODEL = "gemini-2.5-flash"
@@ -134,11 +211,7 @@ class App:
                 out = run_adb(["install", "-r", path], timeout=240).decode("utf-8", "replace")
                 if "success" not in out.lower():
                     raise RuntimeError(out.strip() or "APK 설치가 완료되지 않았습니다.")
-                p = subprocess.run(["aapt", "dump", "badging", path], capture_output=True, timeout=30)
-                match = re.search(r"package: name='([^']+)'", p.stdout.decode("utf-8", "replace"))
-                if not match:
-                    raise RuntimeError("설치는 됐지만 패키지명을 읽지 못했습니다. Android Build Tools의 aapt를 PATH에 추가하세요.")
-                package = match.group(1)
+                package = apk_package_name(path)
                 run_adb(["shell", "monkey", "-p", package, "1"], timeout=30)
                 self.root.after(0, self.show_screen)
                 self.set_status("앱 실행됨 — ESC: 설정 화면 / Shift+클릭: 숫자 테스트 메모")
