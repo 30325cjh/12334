@@ -1,0 +1,32 @@
+name: Build Sound To Phone EXE
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sound_to_phone.py'
+      - '.github/workflows/sound-to-phone.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy SoundCard aiohttp "qrcode[pil]" Pillow pyinstaller
+      - name: Compile Python
+        run: python -m py_compile sound_to_phone.py
+      - name: Build EXE
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name SoundToPhone --collect-all soundcard --collect-all aiohttp --collect-all qrcode --collect-all numpy sound_to_phone.py
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundToPhone-Windows
+          path: dist/SoundToPhone.exe
+          if-no-files-found: error
